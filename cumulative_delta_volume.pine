@@ -9,25 +9,28 @@ indicator("Cumulative Delta Volume", "CDV")
 // ============================================================================
 // This indicator calculates and visualizes cumulative delta volume by:
 //
-// 1. VOLUME DISTRIBUTION MODEL
-//    - Estimates buying vs selling volume for each bar using price action
-//    - Distributes volume proportionally to body and wick movements
-//    - Body movements are weighted more heavily than wicks (configurable multiplier)
-//    - Neutral bars (doji/no movement) use 50/50 split
+// 1. INTRABAR ANALYSIS
+//    - Analyzes lower timeframe bars (1min, 5min, or 15min) within each chart bar
+//    - Each intrabar is classified as bullish (close >= open) or bearish (close < open)
+//    - More granular than single-bar analysis, similar to TradingView's Volume Profile
+//    - Configurable lower timeframe and performance limits
 //
 // 2. DELTA CALCULATION
-//    - Calculates delta at multiple price points: Open, High, Low, Close
-//    - Bullish bars produce positive delta, bearish bars produce negative delta
-//    - Delta magnitude reflects volume and price movement characteristics
+//    - Buy volume = sum of all bullish intrabars' volume
+//    - Sell volume = sum of all bearish intrabars' volume
+//    - Delta = Buy volume - Sell volume
+//    - Each chart bar's delta is calculated from its intrabars
 //
 // 3. CUMULATIVE TRACKING
 //    - Accumulates delta values across all historical bars
 //    - Maintains running sum to show net buying/selling pressure over time
+//    - Positive cumulative delta = net buying pressure since start
+//    - Negative cumulative delta = net selling pressure since start
 //
 // 4. VISUALIZATION
-//    - Candle mode: Shows OHLC representation with intra-bar extremes
+//    - Candle mode: Shows OHLC representation of cumulative delta
 //    - Line mode: Shows only the closing cumulative delta value
-//    - Color-coded based on directional movement
+//    - Color-coded based on directional movement (bullish = green, bearish = red)
 //
 // ============================================================================
 // CONSTANTS
@@ -37,10 +40,6 @@ const string CHART_STYLE_LINE = "Line"
 
 const color DEFAULT_COLOR_UP = #2ebd85
 const color DEFAULT_COLOR_DOWN = #e0294a
-
-// Volume distribution constants
-const float VOLUME_RATE_BASE = 0.5  // Base rate for neutral scenarios (doji/no movement)
-const float BODY_WEIGHT_DEFAULT = 2.0  // Default body weight multiplier relative to wicks
 
 // UI constants
 const int TRANSPARENCY_FULL = 100
@@ -114,98 +113,59 @@ type CDVState
 createDirectionalColors(color upColor, color downColor) =>
     DirectionalColors.new(up = upColor, down = downColor)
 
-// Calculate volume distribution rate based on price action.
+// Calculate bar deltas using intrabar analysis.
+// Analyzes lower timeframe bars (1min, 5min, or 15min) within the current chart bar.
+// Classifies each intrabar as buy (close >= open) or sell (close < open).
 //
-// Volume distribution model:
-// - Assumes volume is distributed proportionally to price movement
-// - Body movements are weighted relative to wick movements (configurable)
-// - Returns rate between 0 and 1 representing bullish volume proportion
-//
-// @param topWick Size of upper wick in price units
-// @param bottomWick Size of lower wick in price units
-// @param bodySize Size of candle body in price units
-// @param isBullish True if price movement is bullish (close >= open)
-// @param bodyWeight Weight multiplier for body relative to wicks (default 2.0)
-// @returns Volume rate in range [0, 1] representing proportion of bullish volume
-cdv_calculateVolumeRate(float topWick, float bottomWick, float bodySize, bool isBullish, float bodyWeight) =>
-    sum = topWick + bottomWick + bodySize
-
-    // Protect against division by zero (doji or invalid bar)
-    if sum == 0
-        VOLUME_RATE_BASE
-    else
-        // Apply body weight multiplier: bodyWeight=2.0 means body weighted 2x compared to wicks
-        bodyAdjustment = isBullish ? bodySize * (bodyWeight - 1.0) : 0
-        volumeRate = VOLUME_RATE_BASE * (sum + bodyAdjustment) / sum
-        // Handle edge case where calculation produces na
-        na(volumeRate) ? VOLUME_RATE_BASE : volumeRate
-
-// Calculate delta at a specific price point.
-// Treats the bar as if it closed at pricePoint and calculates the resulting delta.
-//
-// @param pricePoint The price level to calculate delta at
-// @param barOpen Opening price of the bar
-// @param barHigh Highest price of the bar
-// @param barLow Lowest price of the bar
-// @param barVolume Volume of the bar
-// @param bodyWeight Weight multiplier for body relative to wicks
-// @returns Delta value at the specified price point (positive for bullish, negative for bearish)
-cdv_calculateDeltaAtPrice(
-  float pricePoint,
-  float barOpen,
-  float barHigh,
-  float barLow,
-  float barVolume,
-  float bodyWeight
- ) =>
-    // Validate inputs: check for NaN, invalid OHLC relationships, and non-positive volume
-    if na(pricePoint) or na(barOpen) or na(barHigh) or na(barLow) or na(barVolume)
-        0.0
-    else if barVolume <= 0.0
-        0.0
-    else if barHigh < barLow
-        0.0
-    else
-        // Calculate wicks and body as if bar closed at pricePoint
-        topWick = barHigh - math.max(barOpen, pricePoint)
-        bottomWick = math.min(barOpen, pricePoint) - barLow
-        bodySize = math.abs(pricePoint - barOpen)
-
-        // Determine direction and calculate delta
-        isBullish = pricePoint >= barOpen
-        volumeRate = cdv_calculateVolumeRate(topWick, bottomWick, bodySize, isBullish, bodyWeight)
-        delta = barVolume * volumeRate
-
-        isBullish ? delta : -delta
-
-// Calculate bar deltas at all price points (Open, High, Low, Close).
-// Short-circuits calculation if only close value is needed (Line mode optimization).
+// @param lowerTF Lower timeframe to analyze ("1", "5", or "15")
+// @param maxIntrabars Maximum number of intrabars to analyze (performance limit)
+// @param calculateAllPoints If true, calculate atHigh/atLow; if false, only atClose (line mode)
+// @returns PricePointDeltas with buy/sell delta calculated from intrabars
 cdv_calculateBarDeltas(
-  float barOpen,
-  float barHigh,
-  float barLow,
-  float barClose,
-  float barVolume,
-  bool calculateAllPoints,
-  float bodyWeight
+  string lowerTF,
+  int maxIntrabars,
+  bool calculateAllPoints
  ) =>
-    if calculateAllPoints
-        PricePointDeltas.new(
-          atOpen = 0.0,  // No movement at open
-          atHigh = cdv_calculateDeltaAtPrice(barHigh, barOpen, barHigh, barLow, barVolume, bodyWeight),
-          atLow = cdv_calculateDeltaAtPrice(barLow, barOpen, barHigh, barLow, barVolume, bodyWeight),
-          atClose = cdv_calculateDeltaAtPrice(barClose, barOpen, barHigh, barLow, barVolume, bodyWeight),
-          isCumulative = false
-         )
-    else
-        // Line mode: only calculate close delta
-        PricePointDeltas.new(
-          atOpen = 0.0,
-          atHigh = 0.0,
-          atLow = 0.0,
-          atClose = cdv_calculateDeltaAtPrice(barClose, barOpen, barHigh, barLow, barVolume, bodyWeight),
-          isCumulative = false
-         )
+    // Fetch intrabars from lower timeframe
+    [ltfClose, ltfOpen, ltfVolume] = request.security_lower_tf(
+        syminfo.tickerid,
+        lowerTF,
+        [close, open, volume]
+    )
+
+    // Check if intrabars are available
+    if array.size(ltfClose) == 0
+        runtime.error("⚠️ No intrabars available. Try:\n- Using chart timeframe >= 5min\n- Selecting different lower timeframe")
+
+    // Calculate buy/sell volume from intrabars
+    float buyVol = 0.0
+    float sellVol = 0.0
+    int limit = math.min(array.size(ltfClose), maxIntrabars)
+
+    for i = 0 to limit - 1
+        intrabarClose = array.get(ltfClose, i)
+        intrabarOpen = array.get(ltfOpen, i)
+        intrabarVol = array.get(ltfVolume, i)
+
+        // Simple classification: close >= open = buy, otherwise sell
+        if intrabarClose >= intrabarOpen
+            buyVol += intrabarVol
+        else
+            sellVol += intrabarVol
+
+    // Calculate net delta
+    delta = buyVol - sellVol
+
+    // Return PricePointDeltas
+    // Note: For now, atHigh and atLow are not calculated separately
+    // TODO: Implement cumulative tracking through intrabars for accurate atHigh/atLow
+    PricePointDeltas.new(
+        atOpen = 0.0,  // No movement at open
+        atHigh = delta,  // Simplified: use final delta
+        atLow = delta,   // Simplified: use final delta
+        atClose = delta,
+        isCumulative = false
+    )
 
 // Convert bar deltas to cumulative deltas by adding previous cumulative value.
 cdv_convertToCumulativeDeltas(
@@ -259,17 +219,17 @@ method updateStateByStyle(CDVState this, PricePointDeltas cumulativeDeltas, stri
 // METHODS: Update and Calculate Delta
 // ============================================================================
 
-// Update CDV state with current bar data.
+// Update CDV state with current bar data using intrabar analysis.
 method update(
   CDVState this,
-  BarData bar,
   float prevCumulativeDelta,
   string chartStyle,
-  float bodyWeight
+  string lowerTF,
+  int maxIntrabars
  ) =>
-    // Calculate bar deltas (short-circuit if only close needed)
+    // Calculate bar deltas from intrabars (short-circuit if only close needed)
     calculateAllPoints = chartStyle == CHART_STYLE_CANDLE
-    barDeltas = cdv_calculateBarDeltas(bar.open, bar.high, bar.low, bar.close, bar.volume, calculateAllPoints, bodyWeight)
+    barDeltas = cdv_calculateBarDeltas(lowerTF, maxIntrabars, calculateAllPoints)
 
     // Convert to cumulative deltas
     cumulativeDeltas = cdv_convertToCumulativeDeltas(barDeltas, prevCumulativeDelta)
@@ -309,14 +269,21 @@ cdv_chartStyle = input.string(
   tooltip = "Candle: Shows OHLC representation of cumulative delta at each price point\nLine: Shows only closing cumulative delta value"
  )
 
-// Volume distribution model
-cdv_bodyWeight = input.float(
-  defval = BODY_WEIGHT_DEFAULT,
-  title = "Body Weight Multiplier",
-  minval = 1.0,
-  maxval = 5.0,
-  step = 0.1,
-  tooltip = "Weight assigned to candle body relative to wicks in volume distribution calculation\n2.0 = body movements weighted 2x compared to wicks\n1.0 = body and wicks weighted equally"
+// Intrabar analysis settings
+cdv_lowerTimeframe = input.string(
+  defval = "1",
+  title = "Intrabar Timeframe",
+  options = ["1", "5", "15"],
+  tooltip = "Lower timeframe for intrabar analysis\n1 = 1 minute (most precise)\n5 = 5 minutes (balanced)\n15 = 15 minutes (fastest)"
+ )
+
+cdv_maxIntrabars = input.int(
+  defval = 1000,
+  title = "Max Intrabars",
+  minval = 100,
+  maxval = 10000,
+  step = 100,
+  tooltip = "Maximum number of intrabars to analyze per bar\nHigher = more accurate but slower\nLower = faster but may miss data"
  )
 
 // Line mode colors
@@ -395,17 +362,13 @@ float prevBarCumulativeDelta = 0.0
 // Initialize from previous bar, or 0.0 on first bar
 prevBarCumulativeDelta := nz(prevBarCumulativeDelta[1], 0.0)
 
-// Create BarData from current bar
-currentBar = BarData.new(
-  open = open,
-  high = high,
-  low = low,
-  close = close,
-  volume = volume
- )
-
-// Update CDV state with current bar data
-cdv_state.update(currentBar, prevBarCumulativeDelta, cdv_config.chartStyle, cdv_bodyWeight)
+// Update CDV state with current bar data using intrabar analysis
+cdv_state.update(
+    prevBarCumulativeDelta,
+    cdv_config.chartStyle,
+    cdv_lowerTimeframe,
+    cdv_maxIntrabars
+)
 
 // Update cumulative delta variable for next bar
 prevBarCumulativeDelta := cdv_state.calc.cumulativeDelta
