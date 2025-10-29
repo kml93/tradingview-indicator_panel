@@ -5,34 +5,57 @@
 indicator("Cumulative Delta Volume", "CDV")
 
 // ============================================================================
-// CONSTANTS: Chart Style Types
+// CONSTANTS
 // ============================================================================
-string CHART_STYLE_CANDLE = 'Candle'
-string CHART_STYLE_LINE = 'Line'
+const string CHART_STYLE_CANDLE = "Candle"
+const string CHART_STYLE_LINE = "Line"
+
+const color DEFAULT_COLOR_UP = #2ebd85
+const color DEFAULT_COLOR_DOWN = #e0294a
+
+// Volume distribution constant: base rate for neutral scenarios
+const float VOLUME_RATE_BASE = 0.5
 
 // ============================================================================
 // USER-DEFINED TYPES
 // ============================================================================
-type DeltaValues
+
+// Directional color pair (up/down)
+type DirectionalColors
+    color up
+    color down
+
+// Complete color scheme for chart visualization
+type ColorScheme
+    DirectionalColors body
+    DirectionalColors border
+    DirectionalColors wick
+
+// Delta values for a single bar at various price points
+type BarDelta
     float atOpen
     float atHigh
     float atLow
     float atClose
 
-type CumulativeDeltaVolume
-    // Configuration
-    string lineStyle
-    color bodyColorUp
-    color bodyColorDown
-    color borderColorUp
-    color borderColorDown
-    color wickColorUp
-    color wickColorDown
+// Cumulative delta values at various price points
+type CumulativeDelta
+    float atOpen
+    float atHigh
+    float atLow
+    float atClose
 
-    // State - Cumulative Delta
+// Immutable configuration for CDV indicator
+type CDVConfig
+    string chartStyle
+    ColorScheme colors
+
+// Mutable state for CDV indicator
+type CDVState
+    // Cumulative delta value (final)
     float cumulativeDelta
 
-    // State - Candles
+    // Visualization state (OHLC for candles, or line value)
     float open
     float high
     float low
@@ -40,13 +63,34 @@ type CumulativeDeltaVolume
     float lineValue
 
 // ============================================================================
-// HELPER FUNCTIONS: Volume Rate and Delta Calculation
+// HELPER FUNCTIONS
 // ============================================================================
-cdv_calculateVolumeRate(float topWick, float bottomWick, float bodySize, bool cond) =>
-    ret = 0.5 * (topWick + bottomWick + (cond ? 2 * bodySize : 0)) / (topWick + bottomWick + bodySize)
-    ret := nz(ret) == 0 ? 0.5 : ret
-    ret
 
+// Calculate volume distribution rate based on price action.
+//
+// Volume distribution model:
+// - Assumes volume is distributed proportionally to price movement
+// - Body movements are weighted 2x compared to wick movements
+// - Returns rate between 0 and 1 representing bullish volume proportion
+//
+// @param topWick Size of upper wick
+// @param bottomWick Size of lower wick
+// @param bodySize Size of candle body
+// @param isBullish True if price movement is bullish
+// @returns Volume rate (0.5 if no movement, else proportional to bullish action)
+cdv_calculateVolumeRate(float topWick, float bottomWick, float bodySize, bool isBullish) =>
+    sum = topWick + bottomWick + bodySize
+
+    // Protect against division by zero (doji or invalid bar)
+    if sum == 0
+        VOLUME_RATE_BASE
+    else
+        volumeRate = VOLUME_RATE_BASE * (sum + (isBullish ? bodySize : 0)) / sum
+        // Handle edge case where calculation produces na
+        na(volumeRate) ? VOLUME_RATE_BASE : volumeRate
+
+// Calculate delta at a specific price point.
+// Treats the bar as if it closed at pricePoint and calculates the resulting delta.
 cdv_calculateDeltaAtPrice(
   float pricePoint,
   float barOpen,
@@ -59,122 +103,135 @@ cdv_calculateDeltaAtPrice(
     bottomWick = math.min(barOpen, pricePoint) - barLow
     bodySize = math.abs(pricePoint - barOpen)
 
-    // Calculate delta
-    deltaUp = barVolume * cdv_calculateVolumeRate(topWick, bottomWick, bodySize, barOpen <= pricePoint)
-    deltaDown = barVolume * cdv_calculateVolumeRate(topWick, bottomWick, bodySize, barOpen > pricePoint)
+    // Determine direction and calculate delta (single call optimization)
+    isBullish = pricePoint >= barOpen
+    volumeRate = cdv_calculateVolumeRate(topWick, bottomWick, bodySize, isBullish)
+    delta = barVolume * volumeRate
 
-    pricePoint >= barOpen ? deltaUp : -deltaDown
+    isBullish ? delta : -delta
 
-// ============================================================================
-// HELPER FUNCTIONS: Delta Calculation
-// ============================================================================
-cdv_calculateDeltasAtPricePoints(
-  float barOpen,
-  float barHigh,
-  float barLow,
-  float barClose,
-  float barVolume
- ) =>
-    DeltaValues.new(
-      atOpen = 0.0,  // No movement at open
-      atHigh = cdv_calculateDeltaAtPrice(barHigh, barOpen, barHigh, barLow, barVolume),
-      atLow = cdv_calculateDeltaAtPrice(barLow, barOpen, barHigh, barLow, barVolume),
-      atClose = cdv_calculateDeltaAtPrice(barClose, barOpen, barHigh, barLow, barVolume)
-     )
-
-cdv_convertToCumulativeDeltas(
-  DeltaValues deltas,
-  float prevCumulativeDelta
- ) =>
-    DeltaValues.new(
-      atOpen = prevCumulativeDelta + deltas.atOpen,
-      atHigh = prevCumulativeDelta + deltas.atHigh,
-      atLow = prevCumulativeDelta + deltas.atLow,
-      atClose = prevCumulativeDelta + deltas.atClose
-     )
-
-// ============================================================================
-// METHODS: State Update by Chart Style (Private)
-// ============================================================================
-method updateCandleState(CumulativeDeltaVolume this, DeltaValues cumulativeDeltas) =>
-    this.open := cumulativeDeltas.atOpen
-    this.high := math.max(cumulativeDeltas.atOpen, cumulativeDeltas.atHigh, cumulativeDeltas.atLow, cumulativeDeltas.atClose)
-    this.low := math.min(cumulativeDeltas.atOpen, cumulativeDeltas.atHigh, cumulativeDeltas.atLow, cumulativeDeltas.atClose)
-    this.close := cumulativeDeltas.atClose
-    this.lineValue := na
-    true  // Explicit return value
-
-method updateLineState(CumulativeDeltaVolume this) =>
-    this.lineValue := this.cumulativeDelta
-    this.open := na
-    this.high := na
-    this.low := na
-    this.close := na
-    true  // Explicit return value
-
-method updateStateByStyle(CumulativeDeltaVolume this, DeltaValues cumulativeDeltas) =>
-    switch this.lineStyle
-        CHART_STYLE_CANDLE => this.updateCandleState(cumulativeDeltas)
-        CHART_STYLE_LINE => this.updateLineState()
-        =>
-            runtime.error("Unknown chart style: " + this.lineStyle)
-            false  // Explicit return value (never reached but needed for type consistency)
-
-// ============================================================================
-// METHODS: Update and Calculate Delta (Public)
-// ============================================================================
-method update(
-  CumulativeDeltaVolume this,
+// Calculate bar deltas at all price points (Open, High, Low, Close).
+// Short-circuits calculation if only close value is needed (Line mode optimization).
+cdv_calculateBarDeltas(
   float barOpen,
   float barHigh,
   float barLow,
   float barClose,
   float barVolume,
+  bool calculateAllPoints
+ ) =>
+    if calculateAllPoints
+        BarDelta.new(
+          atOpen = 0.0,  // No movement at open
+          atHigh = cdv_calculateDeltaAtPrice(barHigh, barOpen, barHigh, barLow, barVolume),
+          atLow = cdv_calculateDeltaAtPrice(barLow, barOpen, barHigh, barLow, barVolume),
+          atClose = cdv_calculateDeltaAtPrice(barClose, barOpen, barHigh, barLow, barVolume)
+         )
+    else
+        // Line mode: only calculate close delta
+        BarDelta.new(
+          atOpen = 0.0,
+          atHigh = 0.0,
+          atLow = 0.0,
+          atClose = cdv_calculateDeltaAtPrice(barClose, barOpen, barHigh, barLow, barVolume)
+         )
+
+// Convert bar deltas to cumulative deltas by adding previous cumulative value.
+cdv_convertToCumulativeDeltas(
+  BarDelta barDeltas,
   float prevCumulativeDelta
  ) =>
-    // Calculate deltas at each price point
-    deltas = cdv_calculateDeltasAtPricePoints(barOpen, barHigh, barLow, barClose, barVolume)
+    CumulativeDelta.new(
+      atOpen = prevCumulativeDelta + barDeltas.atOpen,
+      atHigh = prevCumulativeDelta + barDeltas.atHigh,
+      atLow = prevCumulativeDelta + barDeltas.atLow,
+      atClose = prevCumulativeDelta + barDeltas.atClose
+     )
+
+// ============================================================================
+// METHODS: State Update by Chart Style
+// ============================================================================
+
+// Update state for candle visualization mode.
+method updateCandleState(CDVState this, CumulativeDelta cumulativeDeltas) =>
+    this.open := cumulativeDeltas.atOpen
+    this.high := math.max(cumulativeDeltas.atOpen, cumulativeDeltas.atHigh, cumulativeDeltas.atLow, cumulativeDeltas.atClose)
+    this.low := math.min(cumulativeDeltas.atOpen, cumulativeDeltas.atHigh, cumulativeDeltas.atLow, cumulativeDeltas.atClose)
+    this.close := cumulativeDeltas.atClose
+    this.lineValue := na
+    true
+
+// Update state for line visualization mode.
+method updateLineState(CDVState this) =>
+    this.lineValue := this.cumulativeDelta
+    this.open := na
+    this.high := na
+    this.low := na
+    this.close := na
+    true
+
+// Update visualization state based on chart style.
+method updateStateByStyle(CDVState this, CumulativeDelta cumulativeDeltas, string chartStyle) =>
+    switch chartStyle
+        CHART_STYLE_CANDLE => this.updateCandleState(cumulativeDeltas)
+        CHART_STYLE_LINE => this.updateLineState()
+        =>
+            runtime.error("Unknown chart style: " + chartStyle)
+            false
+
+// ============================================================================
+// METHODS: Update and Calculate Delta
+// ============================================================================
+
+// Update CDV state with current bar data.
+method update(
+  CDVState this,
+  float barOpen,
+  float barHigh,
+  float barLow,
+  float barClose,
+  float barVolume,
+  float prevCumulativeDelta,
+  string chartStyle
+ ) =>
+    // Calculate bar deltas (short-circuit if only close needed)
+    calculateAllPoints = chartStyle == CHART_STYLE_CANDLE
+    barDeltas = cdv_calculateBarDeltas(barOpen, barHigh, barLow, barClose, barVolume, calculateAllPoints)
 
     // Convert to cumulative deltas
-    cumulativeDeltas = cdv_convertToCumulativeDeltas(deltas, prevCumulativeDelta)
+    cumulativeDeltas = cdv_convertToCumulativeDeltas(barDeltas, prevCumulativeDelta)
 
     // Update cumulative delta (final value)
     this.cumulativeDelta := cumulativeDeltas.atClose
 
-    // Update state based on chart style
-    this.updateStateByStyle(cumulativeDeltas)
+    // Update visualization state based on chart style
+    this.updateStateByStyle(cumulativeDeltas, chartStyle)
 
 // ============================================================================
-// METHODS: Get Colors Based on Direction
+// METHODS: Color Determination
 // ============================================================================
-method getColorByDirection(
-  CumulativeDeltaVolume this,
-  color colorUp,
-  color colorDown
- ) =>
-    this.open <= this.close ? colorUp : colorDown
 
-method getBodyColor(CumulativeDeltaVolume this) =>
-    this.getColorByDirection(this.bodyColorUp, this.bodyColorDown)
+// Determine if current movement is upward (for color selection).
+method isUpward(CDVState this) =>
+    this.open <= this.close
 
-method getBorderColor(CumulativeDeltaVolume this) =>
-    this.getColorByDirection(this.borderColorUp, this.borderColorDown)
-
-method getWickColor(CumulativeDeltaVolume this) =>
-    this.getColorByDirection(this.wickColorUp, this.wickColorDown)
-
-// ============================================================================
-// DEFAULT COLORS
-// ============================================================================
-DEFAULT_COLOR_UP = #2ebd85
-DEFAULT_COLOR_DOWN = #e0294a
+// Get colors for all chart elements based on direction.
+// Returns [bodyColor, borderColor, wickColor]
+method getColors(CDVState this, ColorScheme colors) =>
+    isUp = this.isUpward()
+    bodyColor = isUp ? colors.body.up : colors.body.down
+    borderColor = isUp ? colors.border.up : colors.border.down
+    wickColor = isUp ? colors.wick.up : colors.wick.down
+    [bodyColor, borderColor, wickColor]
 
 // ============================================================================
 // INPUTS
 // ============================================================================
-cdv_lineStyle = input.string(defval = CHART_STYLE_CANDLE, title = "Style", options = [CHART_STYLE_CANDLE, CHART_STYLE_LINE])
-cdv_bodyColorUp = input.color(defval = color.new(DEFAULT_COLOR_UP, 100), title = "Body", inline = "bcol")
-cdv_bodyColorDown = input.color(defval = color.new(DEFAULT_COLOR_DOWN, 100), title = "", inline = "bcol")
+const int TRANSPARENCY_FULL = 100
+
+cdv_chartStyle = input.string(defval = CHART_STYLE_CANDLE, title = "Style", options = [CHART_STYLE_CANDLE, CHART_STYLE_LINE])
+cdv_bodyColorUp = input.color(defval = color.new(DEFAULT_COLOR_UP, TRANSPARENCY_FULL), title = "Body", inline = "bcol")
+cdv_bodyColorDown = input.color(defval = color.new(DEFAULT_COLOR_DOWN, TRANSPARENCY_FULL), title = "", inline = "bcol")
 cdv_borderColorUp = input.color(defval = DEFAULT_COLOR_UP, title = "Border", inline = "bocol")
 cdv_borderColorDown = input.color(defval = DEFAULT_COLOR_DOWN, title = "", inline = "bocol")
 cdv_wickColorUp = input.color(defval = DEFAULT_COLOR_UP, title = "Wick", inline = "wcol")
@@ -183,14 +240,22 @@ cdv_wickColorDown = input.color(defval = DEFAULT_COLOR_DOWN, title = "", inline 
 // ============================================================================
 // INITIALIZATION AND EXECUTION
 // ============================================================================
-var cdv = CumulativeDeltaVolume.new(
-  lineStyle = cdv_lineStyle,
-  bodyColorUp = cdv_bodyColorUp,
-  bodyColorDown = cdv_bodyColorDown,
-  borderColorUp = cdv_borderColorUp,
-  borderColorDown = cdv_borderColorDown,
-  wickColorUp = cdv_wickColorUp,
-  wickColorDown = cdv_wickColorDown,
+
+// Build color scheme from user inputs
+var cdv_colors = ColorScheme.new(
+  body = DirectionalColors.new(up = cdv_bodyColorUp, down = cdv_bodyColorDown),
+  border = DirectionalColors.new(up = cdv_borderColorUp, down = cdv_borderColorDown),
+  wick = DirectionalColors.new(up = cdv_wickColorUp, down = cdv_wickColorDown)
+ )
+
+// Build configuration
+var cdv_config = CDVConfig.new(
+  chartStyle = cdv_chartStyle,
+  colors = cdv_colors
+ )
+
+// Initialize mutable state
+var cdv_state = CDVState.new(
   cumulativeDelta = 0.0,
   open = na,
   high = na,
@@ -199,38 +264,43 @@ var cdv = CumulativeDeltaVolume.new(
   lineValue = na
  )
 
-// Variable to maintain historical cumulative delta value (needed because object fields don't support [1])
+// Workaround: UDT fields cannot use history operator [1],
+// so we maintain cumulative state in a separate series variable
 float cdv_cumulativeDelta = 0.0
 
-// Update cumulative delta with historical reference
+// Initialize from previous bar, or 0.0 on first bar
 cdv_cumulativeDelta := nz(cdv_cumulativeDelta[1], 0.0)
 
-// Update CDV with current bar data
-cdv.update(open, high, low, close, volume, cdv_cumulativeDelta)
+// Update CDV state with current bar data
+cdv_state.update(open, high, low, close, volume, cdv_cumulativeDelta, cdv_config.chartStyle)
 
 // Update cumulative delta variable for next bar
-cdv_cumulativeDelta := cdv.cumulativeDelta
+cdv_cumulativeDelta := cdv_state.cumulativeDelta
 
 // ============================================================================
-// PLOTS - Must be at global scope (Pine Script constraint)
+// PLOTS
 // ============================================================================
-// Plot line if in line mode
+
+// Calculate colors once (cache to avoid redundant comparisons)
+[bodyColor, borderColor, wickColor] = cdv_state.getColors(cdv_config.colors)
+
+// Plot line mode (lineValue is na when in candle mode)
 plot(
-  cdv.lineValue,
+  cdv_state.lineValue,
   title = "CDV Line",
   color = color.blue,
   linewidth = 2
  )
 
-// Plot candles if in candle mode
+// Plot candle mode (OHLC values are na when in line mode)
 plotcandle(
-  cdv.lineStyle == CHART_STYLE_CANDLE ? cdv.open : na,
-  cdv.lineStyle == CHART_STYLE_CANDLE ? cdv.high : na,
-  cdv.lineStyle == CHART_STYLE_CANDLE ? cdv.low : na,
-  cdv.lineStyle == CHART_STYLE_CANDLE ? cdv.close : na,
-  title = 'CDV Candles',
-  color = cdv.getBodyColor(),
-  bordercolor = cdv.getBorderColor(),
-  wickcolor = cdv.getWickColor(),
+  cdv_state.open,
+  cdv_state.high,
+  cdv_state.low,
+  cdv_state.close,
+  title = "CDV Candles",
+  color = bodyColor,
+  bordercolor = borderColor,
+  wickcolor = wickColor,
   editable = false
  )
