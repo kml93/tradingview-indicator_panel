@@ -28,12 +28,30 @@ type CumulativeDeltaVolume
     float lineValue
 
 // ============================================================================
-// HELPER FUNCTION: Volume Rate Calculation
+// HELPER FUNCTIONS: Volume Rate and Delta Calculation
 // ============================================================================
 cdv_calculateVolumeRate(float topWick, float bottomWick, float bodySize, bool cond) =>
     ret = 0.5 * (topWick + bottomWick + (cond ? 2 * bodySize : 0)) / (topWick + bottomWick + bodySize)
     ret := nz(ret) == 0 ? 0.5 : ret
     ret
+
+cdv_calculateDeltaAtPrice(
+  float pricePoint,
+  float barOpen,
+  float barHigh,
+  float barLow,
+  float barVolume
+ ) =>
+    // Calculate wicks and body as if bar closed at pricePoint
+    topWick = barHigh - math.max(barOpen, pricePoint)
+    bottomWick = math.min(barOpen, pricePoint) - barLow
+    bodySize = math.abs(pricePoint - barOpen)
+
+    // Calculate delta
+    deltaUp = barVolume * cdv_calculateVolumeRate(topWick, bottomWick, bodySize, barOpen <= pricePoint)
+    deltaDown = barVolume * cdv_calculateVolumeRate(topWick, bottomWick, bodySize, barOpen > pricePoint)
+
+    pricePoint >= barOpen ? deltaUp : -deltaDown
 
 // ============================================================================
 // METHODS: Update and Calculate Delta
@@ -47,25 +65,27 @@ method update(
   float barVolume,
   float prevCumulativeDelta
  ) =>
-    // Calculate wicks and body
-    topWick = barHigh - math.max(barOpen, barClose)
-    bottomWick = math.min(barOpen, barClose) - barLow
-    bodySize = math.abs(barClose - barOpen)
+    // Calculate deltas at each price point to determine extremums
+    deltaAtOpen = 0.0  // No movement at open
+    deltaAtHigh = cdv_calculateDeltaAtPrice(barHigh, barOpen, barHigh, barLow, barVolume)
+    deltaAtLow = cdv_calculateDeltaAtPrice(barLow, barOpen, barHigh, barLow, barVolume)
+    deltaAtClose = cdv_calculateDeltaAtPrice(barClose, barOpen, barHigh, barLow, barVolume)
 
-    // Calculate delta
-    deltaUp = barVolume * cdv_calculateVolumeRate(topWick, bottomWick, bodySize, barOpen <= barClose)
-    deltaDown = barVolume * cdv_calculateVolumeRate(topWick, bottomWick, bodySize, barOpen > barClose)
-    delta = barClose >= barOpen ? deltaUp : -deltaDown
+    // Calculate cumulative deltas at each price point
+    cumulativeDeltaAtOpen = prevCumulativeDelta + deltaAtOpen
+    cumulativeDeltaAtHigh = prevCumulativeDelta + deltaAtHigh
+    cumulativeDeltaAtLow = prevCumulativeDelta + deltaAtLow
+    cumulativeDeltaAtClose = prevCumulativeDelta + deltaAtClose
 
-    // Update cumulative delta
-    this.cumulativeDelta := prevCumulativeDelta + delta
+    // Update cumulative delta (final value)
+    this.cumulativeDelta := cumulativeDeltaAtClose
 
     // Update candles based on line style
     if this.lineStyle == 'Candle'
-        this.open := prevCumulativeDelta
-        this.high := math.max(this.cumulativeDelta, prevCumulativeDelta)
-        this.low := math.min(this.cumulativeDelta, prevCumulativeDelta)
-        this.close := this.cumulativeDelta
+        this.open := cumulativeDeltaAtOpen
+        this.high := math.max(cumulativeDeltaAtOpen, cumulativeDeltaAtHigh, cumulativeDeltaAtLow, cumulativeDeltaAtClose)
+        this.low := math.min(cumulativeDeltaAtOpen, cumulativeDeltaAtHigh, cumulativeDeltaAtLow, cumulativeDeltaAtClose)
+        this.close := cumulativeDeltaAtClose
         this.lineValue := na
     else
         this.lineValue := this.cumulativeDelta
@@ -90,6 +110,9 @@ method getBodyColor(CumulativeDeltaVolume this) =>
 method getBorderColor(CumulativeDeltaVolume this) =>
     this.getColorByDirection(this.borderColorUp, this.borderColorDown)
 
+method getWickColor(CumulativeDeltaVolume this) =>
+    this.getColorByDirection(this.wickColorUp, this.wickColorDown)
+
 // ============================================================================
 // DEFAULT COLORS
 // ============================================================================
@@ -100,10 +123,12 @@ DEFAULT_COLOR_DOWN = #e0294a
 // INPUTS
 // ============================================================================
 cdv_lineStyle = input.string(defval = 'Candle', title = "Style", options = ['Candle', 'Line'])
-cdv_bodyColorUp = input.color(defval = DEFAULT_COLOR_UP, title = "Body", inline = "bcol")
-cdv_bodyColorDown = input.color(defval = DEFAULT_COLOR_DOWN, title = "", inline = "bcol")
+cdv_bodyColorUp = input.color(defval = color.new(DEFAULT_COLOR_UP, 100), title = "Body", inline = "bcol")
+cdv_bodyColorDown = input.color(defval = color.new(DEFAULT_COLOR_DOWN, 100), title = "", inline = "bcol")
 cdv_borderColorUp = input.color(defval = DEFAULT_COLOR_UP, title = "Border", inline = "bocol")
 cdv_borderColorDown = input.color(defval = DEFAULT_COLOR_DOWN, title = "", inline = "bocol")
+cdv_wickColorUp = input.color(defval = DEFAULT_COLOR_UP, title = "Wick", inline = "wcol")
+cdv_wickColorDown = input.color(defval = DEFAULT_COLOR_DOWN, title = "", inline = "wcol")
 
 // ============================================================================
 // INITIALIZATION AND EXECUTION
@@ -114,6 +139,8 @@ var cdv = CumulativeDeltaVolume.new(
   bodyColorDown = cdv_bodyColorDown,
   borderColorUp = cdv_borderColorUp,
   borderColorDown = cdv_borderColorDown,
+  wickColorUp = cdv_wickColorUp,
+  wickColorDown = cdv_wickColorDown,
   cumulativeDelta = 0.0,
   open = na,
   high = na,
@@ -154,6 +181,6 @@ plotcandle(
   title = 'CDV Candles',
   color = cdv.getBodyColor(),
   bordercolor = cdv.getBorderColor(),
-  wickcolor = cdv.getBorderColor(),
+  wickcolor = cdv.getWickColor(),
   editable = false
  )
