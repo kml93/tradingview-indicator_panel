@@ -5,8 +5,20 @@
 indicator("Cumulative Delta Volume", "CDV")
 
 // ============================================================================
-// USER-DEFINED TYPE: CumulativeDeltaVolume
+// CONSTANTS: Chart Style Types
 // ============================================================================
+string CHART_STYLE_CANDLE = 'Candle'
+string CHART_STYLE_LINE = 'Line'
+
+// ============================================================================
+// USER-DEFINED TYPES
+// ============================================================================
+type DeltaValues
+    float atOpen
+    float atHigh
+    float atLow
+    float atClose
+
 type CumulativeDeltaVolume
     // Configuration
     string lineStyle
@@ -54,7 +66,62 @@ cdv_calculateDeltaAtPrice(
     pricePoint >= barOpen ? deltaUp : -deltaDown
 
 // ============================================================================
-// METHODS: Update and Calculate Delta
+// HELPER FUNCTIONS: Delta Calculation
+// ============================================================================
+cdv_calculateDeltasAtPricePoints(
+  float barOpen,
+  float barHigh,
+  float barLow,
+  float barClose,
+  float barVolume
+ ) =>
+    DeltaValues.new(
+      atOpen = 0.0,  // No movement at open
+      atHigh = cdv_calculateDeltaAtPrice(barHigh, barOpen, barHigh, barLow, barVolume),
+      atLow = cdv_calculateDeltaAtPrice(barLow, barOpen, barHigh, barLow, barVolume),
+      atClose = cdv_calculateDeltaAtPrice(barClose, barOpen, barHigh, barLow, barVolume)
+     )
+
+cdv_convertToCumulativeDeltas(
+  DeltaValues deltas,
+  float prevCumulativeDelta
+ ) =>
+    DeltaValues.new(
+      atOpen = prevCumulativeDelta + deltas.atOpen,
+      atHigh = prevCumulativeDelta + deltas.atHigh,
+      atLow = prevCumulativeDelta + deltas.atLow,
+      atClose = prevCumulativeDelta + deltas.atClose
+     )
+
+// ============================================================================
+// METHODS: State Update by Chart Style (Private)
+// ============================================================================
+method updateCandleState(CumulativeDeltaVolume this, DeltaValues cumulativeDeltas) =>
+    this.open := cumulativeDeltas.atOpen
+    this.high := math.max(cumulativeDeltas.atOpen, cumulativeDeltas.atHigh, cumulativeDeltas.atLow, cumulativeDeltas.atClose)
+    this.low := math.min(cumulativeDeltas.atOpen, cumulativeDeltas.atHigh, cumulativeDeltas.atLow, cumulativeDeltas.atClose)
+    this.close := cumulativeDeltas.atClose
+    this.lineValue := na
+    true  // Explicit return value
+
+method updateLineState(CumulativeDeltaVolume this) =>
+    this.lineValue := this.cumulativeDelta
+    this.open := na
+    this.high := na
+    this.low := na
+    this.close := na
+    true  // Explicit return value
+
+method updateStateByStyle(CumulativeDeltaVolume this, DeltaValues cumulativeDeltas) =>
+    switch this.lineStyle
+        CHART_STYLE_CANDLE => this.updateCandleState(cumulativeDeltas)
+        CHART_STYLE_LINE => this.updateLineState()
+        =>
+            runtime.error("Unknown chart style: " + this.lineStyle)
+            false  // Explicit return value (never reached but needed for type consistency)
+
+// ============================================================================
+// METHODS: Update and Calculate Delta (Public)
 // ============================================================================
 method update(
   CumulativeDeltaVolume this,
@@ -65,34 +132,17 @@ method update(
   float barVolume,
   float prevCumulativeDelta
  ) =>
-    // Calculate deltas at each price point to determine extremums
-    deltaAtOpen = 0.0  // No movement at open
-    deltaAtHigh = cdv_calculateDeltaAtPrice(barHigh, barOpen, barHigh, barLow, barVolume)
-    deltaAtLow = cdv_calculateDeltaAtPrice(barLow, barOpen, barHigh, barLow, barVolume)
-    deltaAtClose = cdv_calculateDeltaAtPrice(barClose, barOpen, barHigh, barLow, barVolume)
+    // Calculate deltas at each price point
+    deltas = cdv_calculateDeltasAtPricePoints(barOpen, barHigh, barLow, barClose, barVolume)
 
-    // Calculate cumulative deltas at each price point
-    cumulativeDeltaAtOpen = prevCumulativeDelta + deltaAtOpen
-    cumulativeDeltaAtHigh = prevCumulativeDelta + deltaAtHigh
-    cumulativeDeltaAtLow = prevCumulativeDelta + deltaAtLow
-    cumulativeDeltaAtClose = prevCumulativeDelta + deltaAtClose
+    // Convert to cumulative deltas
+    cumulativeDeltas = cdv_convertToCumulativeDeltas(deltas, prevCumulativeDelta)
 
     // Update cumulative delta (final value)
-    this.cumulativeDelta := cumulativeDeltaAtClose
+    this.cumulativeDelta := cumulativeDeltas.atClose
 
-    // Update candles based on line style
-    if this.lineStyle == 'Candle'
-        this.open := cumulativeDeltaAtOpen
-        this.high := math.max(cumulativeDeltaAtOpen, cumulativeDeltaAtHigh, cumulativeDeltaAtLow, cumulativeDeltaAtClose)
-        this.low := math.min(cumulativeDeltaAtOpen, cumulativeDeltaAtHigh, cumulativeDeltaAtLow, cumulativeDeltaAtClose)
-        this.close := cumulativeDeltaAtClose
-        this.lineValue := na
-    else
-        this.lineValue := this.cumulativeDelta
-        this.open := na
-        this.high := na
-        this.low := na
-        this.close := na
+    // Update state based on chart style
+    this.updateStateByStyle(cumulativeDeltas)
 
 // ============================================================================
 // METHODS: Get Colors Based on Direction
@@ -122,7 +172,7 @@ DEFAULT_COLOR_DOWN = #e0294a
 // ============================================================================
 // INPUTS
 // ============================================================================
-cdv_lineStyle = input.string(defval = 'Candle', title = "Style", options = ['Candle', 'Line'])
+cdv_lineStyle = input.string(defval = CHART_STYLE_CANDLE, title = "Style", options = [CHART_STYLE_CANDLE, CHART_STYLE_LINE])
 cdv_bodyColorUp = input.color(defval = color.new(DEFAULT_COLOR_UP, 100), title = "Body", inline = "bcol")
 cdv_bodyColorDown = input.color(defval = color.new(DEFAULT_COLOR_DOWN, 100), title = "", inline = "bcol")
 cdv_borderColorUp = input.color(defval = DEFAULT_COLOR_UP, title = "Border", inline = "bocol")
@@ -174,10 +224,10 @@ plot(
 
 // Plot candles if in candle mode
 plotcandle(
-  cdv.lineStyle == 'Candle' ? cdv.open : na,
-  cdv.lineStyle == 'Candle' ? cdv.high : na,
-  cdv.lineStyle == 'Candle' ? cdv.low : na,
-  cdv.lineStyle == 'Candle' ? cdv.close : na,
+  cdv.lineStyle == CHART_STYLE_CANDLE ? cdv.open : na,
+  cdv.lineStyle == CHART_STYLE_CANDLE ? cdv.high : na,
+  cdv.lineStyle == CHART_STYLE_CANDLE ? cdv.low : na,
+  cdv.lineStyle == CHART_STYLE_CANDLE ? cdv.close : na,
   title = 'CDV Candles',
   color = cdv.getBodyColor(),
   bordercolor = cdv.getBorderColor(),
