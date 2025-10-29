@@ -3,74 +3,228 @@
 
 //@version=6
 indicator("Cumulative Delta Volume", "CDV")
-cdv_lineStyle       = input.string(defval = 'Candle', title = "Style", options = ['Candle', 'Line'])
-cdv_useHeikinAshi   = input.bool(defval = true, title = "Heikin Ashi Candles?")
-cdv_showSma1        = input.bool(defval = false, title = "SMA 1", inline = "ma1")
-cdv_sma1Length      = input.int(defval = 50, title = "", minval = 1, inline = "ma1")
-cdv_sma1Color       = input.color(defval = color.lime, title = "", inline = "ma1")
-cdv_showSma2        = input.bool(defval = false, title = "SMA 2", inline = "ma2")
-cdv_sma2Length      = input.int(defval = 200, title = "", minval = 1, inline = "ma2")
-cdv_sma2Color       = input.color(defval = color.red, title = "", inline = "ma2")
-cdv_showEma1        = input.bool(defval = false, title = "EMA 1", inline = "ema1")
-cdv_ema1Length      = input.int(defval = 50, title = "", minval = 1, inline = "ema1")
-cdv_ema1Color       = input.color(defval = color.lime, title = "", inline = "ema1")
-cdv_showEma2        = input.bool(defval = false, title = "EMA 2", inline = "ema2")
-cdv_ema2Length      = input.int(defval = 200, title = "", minval = 1, inline = "ema2")
-cdv_ema2Color       = input.color(defval = color.red, title = "", inline = "ema2")
-cdv_bodyColorUp     = input.color(defval = color.lime, title = "Body", inline = "bcol")
-cdv_bodyColorDown   = input.color(defval = color.red, title = "", inline = "bcol")
-cdv_borderColorUp   = input.color(defval = #74e05e, title = "Border", inline = "bocol")
-cdv_borderColorDown = input.color(defval = #ffad7d, title = "", inline = "bocol")
-cdv_wickColorUp     = input.color(defval = #b5b5b8, title = "Wicks", inline = "wcol")
-cdv_wickColorDown   = input.color(defval = #b5b5b8, title = "", inline = "wcol")
 
-cdv_topWick    = high - math.max(open, close)
-cdv_bottomWick = math.min(open, close) - low
-cdv_bodySize   = math.abs(close - open)
+// ============================================================================
+// USER-DEFINED TYPE: CumulativeDeltaVolume
+// ============================================================================
+type CumulativeDeltaVolume
+    // Configuration
+    string lineStyle
+    bool useHeikinAshi
+    bool showSma1
+    int sma1Length
+    color sma1Color
+    bool showSma2
+    int sma2Length
+    color sma2Color
+    bool showEma1
+    int ema1Length
+    color ema1Color
+    bool showEma2
+    int ema2Length
+    color ema2Color
+    color bodyColorUp
+    color bodyColorDown
+    color borderColorUp
+    color borderColorDown
+    color wickColorUp
+    color wickColorDown
 
-cdv_calculateVolumeRate(cond) =>
-    ret = 0.5 * (cdv_topWick + cdv_bottomWick + (cond ? 2 * cdv_bodySize : 0)) / (cdv_topWick + cdv_bottomWick + cdv_bodySize)
+    // State - Cumulative Delta
+    float cumulativeDelta
+
+    // State - Candles
+    float open
+    float high
+    float low
+    float close
+    float lineValue
+
+    // State - Heikin Ashi
+    float heikinAshiClose
+    float heikinAshiOpen
+    float heikinAshiHigh
+    float heikinAshiLow
+
+// ============================================================================
+// HELPER FUNCTION: Volume Rate Calculation
+// ============================================================================
+cdv_calculateVolumeRate(float topWick, float bottomWick, float bodySize, bool cond) =>
+    ret = 0.5 * (topWick + bottomWick + (cond ? 2 * bodySize : 0)) / (topWick + bottomWick + bodySize)
     ret := nz(ret) == 0 ? 0.5 : ret
     ret
 
-cdv_deltaUp         =  volume * cdv_calculateVolumeRate(open <= close)
-cdv_deltaDown       = volume * cdv_calculateVolumeRate(open > close)
-cdv_delta           = close >= open ? cdv_deltaUp : -cdv_deltaDown
-cdv_cumulativeDelta = ta.cum(cdv_delta)
-float cdv_lineValue = na
-float cdv_open      = na
-float cdv_high      = na
-float cdv_low       = na
-float cdv_close     = na
+// ============================================================================
+// METHODS: Update and Calculate Delta
+// ============================================================================
+method update(CumulativeDeltaVolume this, float barOpen, float barHigh, float barLow, float barClose, float barVolume, float prevCumulativeDelta) =>
+    // Calculate wicks and body
+    topWick = barHigh - math.max(barOpen, barClose)
+    bottomWick = math.min(barOpen, barClose) - barLow
+    bodySize = math.abs(barClose - barOpen)
 
-if cdv_lineStyle == 'Candle'
-    cdv_open       := cdv_cumulativeDelta[1]
-    cdv_high       := math.max(cdv_cumulativeDelta, cdv_cumulativeDelta[1])
-    cdv_low        := math.min(cdv_cumulativeDelta, cdv_cumulativeDelta[1])
-    cdv_close      := cdv_cumulativeDelta
-    cdv_lineValue
-else
-    cdv_lineValue  := cdv_cumulativeDelta
+    // Calculate delta
+    deltaUp = barVolume * cdv_calculateVolumeRate(topWick, bottomWick, bodySize, barOpen <= barClose)
+    deltaDown = barVolume * cdv_calculateVolumeRate(topWick, bottomWick, bodySize, barOpen > barClose)
+    delta = barClose >= barOpen ? deltaUp : -deltaDown
 
-plot(cdv_lineValue, title = "CDV Line", color = color.blue, linewidth = 2)
+    // Update cumulative delta
+    this.cumulativeDelta := prevCumulativeDelta + delta
 
+    // Update candles based on line style
+    if this.lineStyle == 'Candle'
+        this.open := prevCumulativeDelta
+        this.high := math.max(this.cumulativeDelta, prevCumulativeDelta)
+        this.low := math.min(this.cumulativeDelta, prevCumulativeDelta)
+        this.close := this.cumulativeDelta
+        this.lineValue := na
+    else
+        this.lineValue := this.cumulativeDelta
+        this.open := na
+        this.high := na
+        this.low := na
+        this.close := na
+
+// ============================================================================
+// METHODS: Heikin Ashi Calculation
+// ============================================================================
+method calculateHeikinAshi(CumulativeDeltaVolume this, float prevHeikinAshiOpen, float prevHeikinAshiClose) =>
+    if this.lineStyle == 'Candle'
+        this.heikinAshiClose := (this.open + this.high + this.low + this.close) / 4
+        this.heikinAshiOpen := na(prevHeikinAshiOpen) ? (this.open + this.close) / 2 : (prevHeikinAshiOpen + prevHeikinAshiClose) / 2
+        this.heikinAshiHigh := math.max(this.high, math.max(this.heikinAshiOpen, this.heikinAshiClose))
+        this.heikinAshiLow := math.min(this.low, math.min(this.heikinAshiOpen, this.heikinAshiClose))
+
+// ============================================================================
+// METHODS: Get Final OHLC Values
+// ============================================================================
+method getFinalOpen(CumulativeDeltaVolume this) =>
+    this.useHeikinAshi ? this.heikinAshiOpen : this.open
+
+method getFinalHigh(CumulativeDeltaVolume this) =>
+    this.useHeikinAshi ? this.heikinAshiHigh : this.high
+
+method getFinalLow(CumulativeDeltaVolume this) =>
+    this.useHeikinAshi ? this.heikinAshiLow : this.low
+
+method getFinalClose(CumulativeDeltaVolume this) =>
+    this.useHeikinAshi ? this.heikinAshiClose : this.close
+
+// ============================================================================
+// METHODS: Get Colors Based on Direction
+// ============================================================================
+method getBodyColor(CumulativeDeltaVolume this) =>
+    finalOpen = this.getFinalOpen()
+    finalClose = this.getFinalClose()
+    finalOpen <= finalClose ? this.bodyColorUp : this.bodyColorDown
+
+method getBorderColor(CumulativeDeltaVolume this) =>
+    finalOpen = this.getFinalOpen()
+    finalClose = this.getFinalClose()
+    finalOpen <= finalClose ? this.borderColorUp : this.borderColorDown
+
+// ============================================================================
+// INPUTS
+// ============================================================================
+cdv_lineStyle = input.string(defval = 'Candle', title = "Style", options = ['Candle', 'Line'])
+cdv_useHeikinAshi = input.bool(defval = true, title = "Heikin Ashi Candles?")
+cdv_showSma1 = input.bool(defval = false, title = "SMA 1", inline = "ma1")
+cdv_sma1Length = input.int(defval = 50, title = "", minval = 1, inline = "ma1")
+cdv_sma1Color = input.color(defval = color.lime, title = "", inline = "ma1")
+cdv_showSma2 = input.bool(defval = false, title = "SMA 2", inline = "ma2")
+cdv_sma2Length = input.int(defval = 200, title = "", minval = 1, inline = "ma2")
+cdv_sma2Color = input.color(defval = color.red, title = "", inline = "ma2")
+cdv_showEma1 = input.bool(defval = false, title = "EMA 1", inline = "ema1")
+cdv_ema1Length = input.int(defval = 50, title = "", minval = 1, inline = "ema1")
+cdv_ema1Color = input.color(defval = color.lime, title = "", inline = "ema1")
+cdv_showEma2 = input.bool(defval = false, title = "EMA 2", inline = "ema2")
+cdv_ema2Length = input.int(defval = 200, title = "", minval = 1, inline = "ema2")
+cdv_ema2Color = input.color(defval = color.red, title = "", inline = "ema2")
+cdv_bodyColorUp = input.color(defval = color.lime, title = "Body", inline = "bcol")
+cdv_bodyColorDown = input.color(defval = color.red, title = "", inline = "bcol")
+cdv_borderColorUp = input.color(defval = #74e05e, title = "Border", inline = "bocol")
+cdv_borderColorDown = input.color(defval = #ffad7d, title = "", inline = "bocol")
+cdv_wickColorUp = input.color(defval = #b5b5b8, title = "Wicks", inline = "wcol")
+cdv_wickColorDown = input.color(defval = #b5b5b8, title = "", inline = "wcol")
+
+// ============================================================================
+// INITIALIZATION AND EXECUTION
+// ============================================================================
+var cdv = CumulativeDeltaVolume.new(
+  lineStyle = cdv_lineStyle,
+  useHeikinAshi = cdv_useHeikinAshi,
+  showSma1 = cdv_showSma1,
+  sma1Length = cdv_sma1Length,
+  sma1Color = cdv_sma1Color,
+  showSma2 = cdv_showSma2,
+  sma2Length = cdv_sma2Length,
+  sma2Color = cdv_sma2Color,
+  showEma1 = cdv_showEma1,
+  ema1Length = cdv_ema1Length,
+  ema1Color = cdv_ema1Color,
+  showEma2 = cdv_showEma2,
+  ema2Length = cdv_ema2Length,
+  ema2Color = cdv_ema2Color,
+  bodyColorUp = cdv_bodyColorUp,
+  bodyColorDown = cdv_bodyColorDown,
+  borderColorUp = cdv_borderColorUp,
+  borderColorDown = cdv_borderColorDown,
+  wickColorUp = cdv_wickColorUp,
+  wickColorDown = cdv_wickColorDown,
+  cumulativeDelta = 0.0,
+  open = na,
+  high = na,
+  low = na,
+  close = na,
+  lineValue = na,
+  heikinAshiClose = na,
+  heikinAshiOpen = na,
+  heikinAshiHigh = na,
+  heikinAshiLow = na
+ )
+
+// Variables to maintain historical values (needed because object fields don't support [1])
+float cdv_cumulativeDelta = 0.0
+float cdv_heikinAshiOpen = na
 float cdv_heikinAshiClose = na
-float cdv_heikinAshiOpen  = na
-float cdv_heikinAshiHigh  = na
-float cdv_heikinAshiLow   = na
-cdv_heikinAshiClose      := (cdv_open + cdv_high + cdv_low + cdv_close) / 4
-cdv_heikinAshiOpen       := na(cdv_heikinAshiOpen[1]) ? (cdv_open + cdv_close) / 2 : (cdv_heikinAshiOpen[1] + cdv_heikinAshiClose[1]) / 2
-cdv_heikinAshiHigh       := math.max(cdv_high, math.max(cdv_heikinAshiOpen, cdv_heikinAshiClose))
-cdv_heikinAshiLow        := math.min(cdv_low, math.min(cdv_heikinAshiOpen, cdv_heikinAshiClose))
 
-cdv_finalClose = cdv_useHeikinAshi ? cdv_heikinAshiClose : cdv_close
-cdv_finalOpen  = cdv_useHeikinAshi ? cdv_heikinAshiOpen  : cdv_open
-cdv_finalHigh  = cdv_useHeikinAshi ? cdv_heikinAshiHigh  : cdv_high
-cdv_finalLow   = cdv_useHeikinAshi ? cdv_heikinAshiLow   : cdv_low
+// Update cumulative delta with historical reference
+cdv_cumulativeDelta := nz(cdv_cumulativeDelta[1], 0.0)
 
-plotcandle(cdv_finalOpen, cdv_finalHigh, cdv_finalLow, cdv_finalClose, title='CDV Candles', color = cdv_finalOpen <= cdv_finalClose ? cdv_bodyColorUp : cdv_bodyColorDown, bordercolor = cdv_finalOpen <= cdv_finalClose ? cdv_borderColorUp : cdv_borderColorDown, wickcolor = cdv_finalOpen <= cdv_finalClose ? cdv_borderColorUp : cdv_borderColorDown)
+// Update CDV with current bar data
+cdv.update(open, high, low, close, volume, cdv_cumulativeDelta)
 
-plot(cdv_showSma1 and cdv_lineStyle == "Candle" ? ta.sma(cdv_finalClose, cdv_sma1Length) : na, title = "SMA 1", color = cdv_sma1Color)
-plot(cdv_showSma2 and cdv_lineStyle == "Candle" ? ta.sma(cdv_finalClose, cdv_sma2Length) : na, title = "SMA 2", color = cdv_sma2Color)
-plot(cdv_showEma1 and cdv_lineStyle == "Candle" ? ta.ema(cdv_finalClose, cdv_ema1Length) : na, title = "EMA 1", color = cdv_ema1Color)
-plot(cdv_showEma2 and cdv_lineStyle == "Candle" ? ta.ema(cdv_finalClose, cdv_ema2Length) : na, title = "EMA 2", color = cdv_ema2Color)
+// Update cumulative delta variable for next bar
+cdv_cumulativeDelta := cdv.cumulativeDelta
+
+// Calculate Heikin Ashi if in candle mode
+cdv.calculateHeikinAshi(cdv_heikinAshiOpen[1], cdv_heikinAshiClose[1])
+
+// Update Heikin Ashi variables for next bar
+cdv_heikinAshiOpen := cdv.heikinAshiOpen
+cdv_heikinAshiClose := cdv.heikinAshiClose
+
+// ============================================================================
+// PLOTS - Must be at global scope (Pine Script constraint)
+// ============================================================================
+// Plot line if in line mode
+plot(cdv.lineValue, title = "CDV Line", color = color.blue, linewidth = 2)
+
+// Plot candles if in candle mode
+plotcandle(
+  cdv.lineStyle == 'Candle' ? cdv.getFinalOpen() : na,
+  cdv.lineStyle == 'Candle' ? cdv.getFinalHigh() : na,
+  cdv.lineStyle == 'Candle' ? cdv.getFinalLow() : na,
+  cdv.lineStyle == 'Candle' ? cdv.getFinalClose() : na,
+  title = 'CDV Candles',
+  color = cdv.getBodyColor(),
+  bordercolor = cdv.getBorderColor(),
+  wickcolor = cdv.getBorderColor()
+ )
+
+// Plot moving averages (only in candle mode)
+cdv_finalClose = cdv.getFinalClose()
+plot(cdv.showSma1 and cdv.lineStyle == "Candle" ? ta.sma(cdv_finalClose, cdv_sma1Length) : na, title = "SMA 1", color = cdv_sma1Color)
+plot(cdv.showSma2 and cdv.lineStyle == "Candle" ? ta.sma(cdv_finalClose, cdv_sma2Length) : na, title = "SMA 2", color = cdv_sma2Color)
+plot(cdv.showEma1 and cdv.lineStyle == "Candle" ? ta.ema(cdv_finalClose, cdv_ema1Length) : na, title = "EMA 1", color = cdv_ema1Color)
+plot(cdv.showEma2 and cdv.lineStyle == "Candle" ? ta.ema(cdv_finalClose, cdv_ema2Length) : na, title = "EMA 2", color = cdv_ema2Color)
