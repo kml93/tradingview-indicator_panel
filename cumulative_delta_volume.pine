@@ -3,73 +3,73 @@
 
 //@version=6
 indicator("Cumulative Delta Volume", "CDV")
-linestyle = input.string(defval = 'Candle', title = "Style", options = ['Candle', 'Line'])
-hacandle = input.bool(defval = true, title = "Heikin Ashi Candles?")
-showma1 = input.bool(defval = false, title = "SMA 1", inline = "ma1")
-ma1len = input.int(defval = 50, title = "", minval = 1, inline = "ma1")
-ma1col = input.color(defval = color.lime, title = "", inline = "ma1")
-showma2 = input.bool(defval = false, title = "SMA 2", inline = "ma2")
-ma2len = input.int(defval = 200, title = "", minval = 1, inline = "ma2")
-ma2col = input.color(defval = color.red, title = "", inline = "ma2")
-showema1 = input.bool(defval = false, title = "EMA 1", inline = "ema1")
-ema1len = input.int(defval = 50, title = "", minval = 1, inline = "ema1")
-ema1col = input.color(defval = color.lime, title = "", inline = "ema1")
-showema2 = input.bool(defval = false, title = "EMA 2", inline = "ema2")
-ema2len = input.int(defval = 200, title = "", minval = 1, inline = "ema2")
-ema2col = input.color(defval = color.red, title = "", inline = "ema2")
-colorup = input.color(defval = color.lime, title = "Body", inline = "bcol")
-colordown = input.color(defval = color.red, title = "", inline = "bcol")
-bcolup = input.color(defval = #74e05e, title = "Border", inline = "bocol")
-bcoldown = input.color(defval = #ffad7d, title = "", inline = "bocol")
-wcolup = input.color(defval = #b5b5b8, title = "Wicks", inline = "wcol")
-wcoldown = input.color(defval = #b5b5b8, title = "", inline = "wcol")
+cdv_lineStyle = input.string(defval = 'Candle', title = "Style", options = ['Candle', 'Line'])
+cdv_useHeikinAshi = input.bool(defval = true, title = "Heikin Ashi Candles?")
+cdv_showSma1 = input.bool(defval = false, title = "SMA 1", inline = "ma1")
+cdv_sma1Length = input.int(defval = 50, title = "", minval = 1, inline = "ma1")
+cdv_sma1Color = input.color(defval = color.lime, title = "", inline = "ma1")
+cdv_showSma2 = input.bool(defval = false, title = "SMA 2", inline = "ma2")
+cdv_sma2Length = input.int(defval = 200, title = "", minval = 1, inline = "ma2")
+cdv_sma2Color = input.color(defval = color.red, title = "", inline = "ma2")
+cdv_showEma1 = input.bool(defval = false, title = "EMA 1", inline = "ema1")
+cdv_ema1Length = input.int(defval = 50, title = "", minval = 1, inline = "ema1")
+cdv_ema1Color = input.color(defval = color.lime, title = "", inline = "ema1")
+cdv_showEma2 = input.bool(defval = false, title = "EMA 2", inline = "ema2")
+cdv_ema2Length = input.int(defval = 200, title = "", minval = 1, inline = "ema2")
+cdv_ema2Color = input.color(defval = color.red, title = "", inline = "ema2")
+cdv_bodyColorUp = input.color(defval = color.lime, title = "Body", inline = "bcol")
+cdv_bodyColorDown = input.color(defval = color.red, title = "", inline = "bcol")
+cdv_borderColorUp = input.color(defval = #74e05e, title = "Border", inline = "bocol")
+cdv_borderColorDown = input.color(defval = #ffad7d, title = "", inline = "bocol")
+cdv_wickColorUp = input.color(defval = #b5b5b8, title = "Wicks", inline = "wcol")
+cdv_wickColorDown = input.color(defval = #b5b5b8, title = "", inline = "wcol")
 
-tw = high - math.max(open, close)
-bw = math.min(open, close) - low
-body = math.abs(close - open)
+cdv_topWick = high - math.max(open, close)
+cdv_bottomWick = math.min(open, close) - low
+cdv_bodySize = math.abs(close - open)
 
-_rate(cond) =>
-  ret = 0.5 * (tw + bw + (cond ? 2 * body : 0)) / (tw + bw + body)
+cdv_calculateVolumeRate(cond) =>
+  ret = 0.5 * (cdv_topWick + cdv_bottomWick + (cond ? 2 * cdv_bodySize : 0)) / (cdv_topWick + cdv_bottomWick + cdv_bodySize)
   ret := nz(ret) == 0 ? 0.5 : ret
   ret
 
-deltaup =  volume * _rate(open <= close)
-deltadown = volume * _rate(open > close)
-delta = close >= open ? deltaup : -deltadown
-cumdelta = ta.cum(delta)
-float ctl = na
-float o = na
-float h = na
-float l = na
-float c = na
-if linestyle == 'Candle'
-  o := cumdelta[1]
-  h := math.max(cumdelta, cumdelta[1])
-  l := math.min(cumdelta, cumdelta[1])
-  c := cumdelta
-  ctl
+cdv_deltaUp =  volume * cdv_calculateVolumeRate(open <= close)
+cdv_deltaDown = volume * cdv_calculateVolumeRate(open > close)
+cdv_delta = close >= open ? cdv_deltaUp : -cdv_deltaDown
+cdv_cumulativeDelta = ta.cum(cdv_delta)
+float cdv_lineValue = na
+float cdv_open = na
+float cdv_high = na
+float cdv_low = na
+float cdv_close = na
+if cdv_lineStyle == 'Candle'
+  cdv_open := cdv_cumulativeDelta[1]
+  cdv_high := math.max(cdv_cumulativeDelta, cdv_cumulativeDelta[1])
+  cdv_low := math.min(cdv_cumulativeDelta, cdv_cumulativeDelta[1])
+  cdv_close := cdv_cumulativeDelta
+  cdv_lineValue
 else
-  ctl := cumdelta
+  cdv_lineValue := cdv_cumulativeDelta
 
-plot(ctl, title = "CDV Line", color = color.blue, linewidth = 2)
+plot(cdv_lineValue, title = "CDV Line", color = color.blue, linewidth = 2)
 
-float haclose = na
-float haopen = na
-float hahigh = na
-float halow = na
-haclose := (o + h + l + c) / 4
-haopen  := na(haopen[1]) ? (o + c) / 2 : (haopen[1] + haclose[1]) / 2
-hahigh  := math.max(h, math.max(haopen, haclose))
-halow   := math.min(l, math.min(haopen, haclose))
+float cdv_heikinAshiClose = na
+float cdv_heikinAshiOpen = na
+float cdv_heikinAshiHigh = na
+float cdv_heikinAshiLow = na
+cdv_heikinAshiClose := (cdv_open + cdv_high + cdv_low + cdv_close) / 4
+cdv_heikinAshiOpen  := na(cdv_heikinAshiOpen[1]) ? (cdv_open + cdv_close) / 2 : (cdv_heikinAshiOpen[1] + cdv_heikinAshiClose[1]) / 2
+cdv_heikinAshiHigh  := math.max(cdv_high, math.max(cdv_heikinAshiOpen, cdv_heikinAshiClose))
+cdv_heikinAshiLow   := math.min(cdv_low, math.min(cdv_heikinAshiOpen, cdv_heikinAshiClose))
 
-c_ = hacandle ? haclose : c
-o_ = hacandle ? haopen : o
-h_ = hacandle ? hahigh : h
-l_ = hacandle ? halow : l
+cdv_finalClose = cdv_useHeikinAshi ? cdv_heikinAshiClose : cdv_close
+cdv_finalOpen = cdv_useHeikinAshi ? cdv_heikinAshiOpen : cdv_open
+cdv_finalHigh = cdv_useHeikinAshi ? cdv_heikinAshiHigh : cdv_high
+cdv_finalLow = cdv_useHeikinAshi ? cdv_heikinAshiLow : cdv_low
 
-plotcandle(o_, h_, l_, c_, title='CDV Candles', color = o_ <= c_ ? colorup : colordown, bordercolor = o_ <= c_ ? bcolup : bcoldown, wickcolor = o_ <= c_ ? bcolup : bcoldown)
+plotcandle(cdv_finalOpen, cdv_finalHigh, cdv_finalLow, cdv_finalClose, title='CDV Candles', color = cdv_finalOpen <= cdv_finalClose ? cdv_bodyColorUp : cdv_bodyColorDown, bordercolor = cdv_finalOpen <= cdv_finalClose ? cdv_borderColorUp : cdv_borderColorDown, wickcolor = cdv_finalOpen <= cdv_finalClose ? cdv_borderColorUp : cdv_borderColorDown)
 
-plot(showma1 and linestyle == "Candle" ? ta.sma(c_, ma1len) : na, title = "SMA 1", color = ma1col)
-plot(showma2 and linestyle == "Candle" ? ta.sma(c_, ma2len) : na, title = "SMA 2", color = ma2col)
-plot(showema1 and linestyle == "Candle" ? ta.ema(c_, ema1len) : na, title = "EMA 1", color = ema1col)
-plot(showema2 and linestyle == "Candle" ? ta.ema(c_, ema2len) : na, title = "EMA 2", color = ema2col)
+plot(cdv_showSma1 and cdv_lineStyle == "Candle" ? ta.sma(cdv_finalClose, cdv_sma1Length) : na, title = "SMA 1", color = cdv_sma1Color)
+plot(cdv_showSma2 and cdv_lineStyle == "Candle" ? ta.sma(cdv_finalClose, cdv_sma2Length) : na, title = "SMA 2", color = cdv_sma2Color)
+plot(cdv_showEma1 and cdv_lineStyle == "Candle" ? ta.ema(cdv_finalClose, cdv_ema1Length) : na, title = "EMA 1", color = cdv_ema1Color)
+plot(cdv_showEma2 and cdv_lineStyle == "Candle" ? ta.ema(cdv_finalClose, cdv_ema2Length) : na, title = "EMA 2", color = cdv_ema2Color)
