@@ -29,9 +29,9 @@ cdv_bottomWick = math.min(open, close) - low
 cdv_bodySize = math.abs(close - open)
 
 cdv_calculateVolumeRate(cond) =>
-  ret = 0.5 * (cdv_topWick + cdv_bottomWick + (cond ? 2 * cdv_bodySize : 0)) / (cdv_topWick + cdv_bottomWick + cdv_bodySize)
-  ret := nz(ret) == 0 ? 0.5 : ret
-  ret
+    ret = 0.5 * (cdv_topWick + cdv_bottomWick + (cond ? 2 * cdv_bodySize : 0)) / (cdv_topWick + cdv_bottomWick + cdv_bodySize)
+    ret := nz(ret) == 0 ? 0.5 : ret
+    ret
 
 cdv_deltaUp =  volume * cdv_calculateVolumeRate(open <= close)
 cdv_deltaDown = volume * cdv_calculateVolumeRate(open > close)
@@ -43,13 +43,13 @@ float cdv_high = na
 float cdv_low = na
 float cdv_close = na
 if cdv_lineStyle == 'Candle'
-  cdv_open := cdv_cumulativeDelta[1]
-  cdv_high := math.max(cdv_cumulativeDelta, cdv_cumulativeDelta[1])
-  cdv_low := math.min(cdv_cumulativeDelta, cdv_cumulativeDelta[1])
-  cdv_close := cdv_cumulativeDelta
-  cdv_lineValue
+    cdv_open := cdv_cumulativeDelta[1]
+    cdv_high := math.max(cdv_cumulativeDelta, cdv_cumulativeDelta[1])
+    cdv_low := math.min(cdv_cumulativeDelta, cdv_cumulativeDelta[1])
+    cdv_close := cdv_cumulativeDelta
+    cdv_lineValue
 else
-  cdv_lineValue := cdv_cumulativeDelta
+    cdv_lineValue := cdv_cumulativeDelta
 
 plot(cdv_lineValue, title = "CDV Line", color = color.blue, linewidth = 2)
 
