@@ -14,6 +14,8 @@ type CumulativeDeltaVolume
     color bodyColorDown
     color borderColorUp
     color borderColorDown
+    color wickColorUp
+    color wickColorDown
 
     // State - Cumulative Delta
     float cumulativeDelta
@@ -36,7 +38,15 @@ cdv_calculateVolumeRate(float topWick, float bottomWick, float bodySize, bool co
 // ============================================================================
 // METHODS: Update and Calculate Delta
 // ============================================================================
-method update(CumulativeDeltaVolume this, float barOpen, float barHigh, float barLow, float barClose, float barVolume, float prevCumulativeDelta) =>
+method update(
+  CumulativeDeltaVolume this,
+  float barOpen,
+  float barHigh,
+  float barLow,
+  float barClose,
+  float barVolume,
+  float prevCumulativeDelta
+ ) =>
     // Calculate wicks and body
     topWick = barHigh - math.max(barOpen, barClose)
     bottomWick = math.min(barOpen, barClose) - barLow
@@ -67,11 +77,18 @@ method update(CumulativeDeltaVolume this, float barOpen, float barHigh, float ba
 // ============================================================================
 // METHODS: Get Colors Based on Direction
 // ============================================================================
+method getColorByDirection(
+  CumulativeDeltaVolume this,
+  color colorUp,
+  color colorDown
+ ) =>
+    this.open <= this.close ? colorUp : colorDown
+
 method getBodyColor(CumulativeDeltaVolume this) =>
-    this.open <= this.close ? this.bodyColorUp : this.bodyColorDown
+    this.getColorByDirection(this.bodyColorUp, this.bodyColorDown)
 
 method getBorderColor(CumulativeDeltaVolume this) =>
-    this.open <= this.close ? this.borderColorUp : this.borderColorDown
+    this.getColorByDirection(this.borderColorUp, this.borderColorDown)
 
 // ============================================================================
 // DEFAULT COLORS
@@ -121,7 +138,12 @@ cdv_cumulativeDelta := cdv.cumulativeDelta
 // PLOTS - Must be at global scope (Pine Script constraint)
 // ============================================================================
 // Plot line if in line mode
-plot(cdv.lineValue, title = "CDV Line", color = color.blue, linewidth = 2)
+plot(
+  cdv.lineValue,
+  title = "CDV Line",
+  color = color.blue,
+  linewidth = 2
+ )
 
 // Plot candles if in candle mode
 plotcandle(
@@ -132,5 +154,6 @@ plotcandle(
   title = 'CDV Candles',
   color = cdv.getBodyColor(),
   bordercolor = cdv.getBorderColor(),
-  wickcolor = cdv.getBorderColor()
+  wickcolor = cdv.getBorderColor(),
+  editable = false
  )
