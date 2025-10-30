@@ -128,10 +128,10 @@ cdv_calculateBarDeltas(
  ) =>
     // Fetch intrabars from lower timeframe
     [ltfClose, ltfOpen, ltfVolume] = request.security_lower_tf(
-        syminfo.tickerid,
-        lowerTF,
-        [close, open, volume]
-    )
+  syminfo.tickerid,
+  lowerTF,
+  [close, open, volume]
+ )
 
     // Check if intrabars are available
     if array.size(ltfClose) == 0
@@ -160,12 +160,12 @@ cdv_calculateBarDeltas(
     // Note: For now, atHigh and atLow are not calculated separately
     // TODO: Implement cumulative tracking through intrabars for accurate atHigh/atLow
     PricePointDeltas.new(
-        atOpen = 0.0,  // No movement at open
-        atHigh = delta,  // Simplified: use final delta
-        atLow = delta,   // Simplified: use final delta
-        atClose = delta,
-        isCumulative = false
-    )
+  atOpen = 0.0,  // No movement at open
+  atHigh = delta,  // Simplified: use final delta
+  atLow = delta,   // Simplified: use final delta
+  atClose = delta,
+  isCumulative = false
+ )
 
 // Convert bar deltas to cumulative deltas by adding previous cumulative value.
 cdv_convertToCumulativeDeltas(
@@ -173,12 +173,12 @@ cdv_convertToCumulativeDeltas(
   float prevCumulativeDelta
  ) =>
     PricePointDeltas.new(
-      atOpen = prevCumulativeDelta + barDeltas.atOpen,
-      atHigh = prevCumulativeDelta + barDeltas.atHigh,
-      atLow = prevCumulativeDelta + barDeltas.atLow,
-      atClose = prevCumulativeDelta + barDeltas.atClose,
-      isCumulative = true
-     )
+  atOpen = prevCumulativeDelta + barDeltas.atOpen,
+  atHigh = prevCumulativeDelta + barDeltas.atHigh,
+  atLow = prevCumulativeDelta + barDeltas.atLow,
+  atClose = prevCumulativeDelta + barDeltas.atClose,
+  isCumulative = true
+ )
 
 // ============================================================================
 // METHODS: State Update by Chart Style
@@ -352,7 +352,7 @@ var cdv_state = CDVState.new(
    low = na,
    close = na,
    lineValue = na
-  )
+ )
  )
 
 // Workaround: UDT fields cannot use history operator [1],
@@ -364,11 +364,11 @@ prevBarCumulativeDelta := nz(prevBarCumulativeDelta[1], 0.0)
 
 // Update CDV state with current bar data using intrabar analysis
 cdv_state.update(
-    prevBarCumulativeDelta,
-    cdv_config.chartStyle,
-    cdv_lowerTimeframe,
-    cdv_maxIntrabars
-)
+  prevBarCumulativeDelta,
+  cdv_config.chartStyle,
+  cdv_lowerTimeframe,
+  cdv_maxIntrabars
+ )
 
 // Update cumulative delta variable for next bar
 prevBarCumulativeDelta := cdv_state.calc.cumulativeDelta
